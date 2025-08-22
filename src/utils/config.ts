@@ -109,7 +109,7 @@ export const inclusiveDesignConfig = {
 
 // AI provider configuration
 export const aiConfig = {
-  provider: 'openai' as 'openai' | 'gemini', // Default to OpenAI
+  provider: 'gemini' as 'openai' | 'gemini', // Default to Gemini
   models: {
     openai: 'gpt-4.1', // Default to GPT-4.1
     gemini: 'gemini-2.5-pro'
