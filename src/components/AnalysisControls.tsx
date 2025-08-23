@@ -42,7 +42,7 @@ export const AnalysisControls: React.FC<AnalysisControlsProps> = ({
   useThemedDisplay = true,
   useThinkingDialogue = false,
   hasThinkingResults = false,
-  selectedProvider = 'gemini', // Default to gemini to match config
+  selectedProvider = 'openai', // Default to openai to match config
   onToneChange,
   onModeToggle,
   onShowSynthesizedPoints,

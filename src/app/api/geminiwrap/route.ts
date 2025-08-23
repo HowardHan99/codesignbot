@@ -63,7 +63,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Log request basics (without exposing full content for privacy)
-    Logger.log('GEMINI-WRAPPER', `Gemini API request: model=gemini-2.5-pro`);
+    Logger.log('GEMINI-WRAPPER', `Gemini API request: model=gemini-1.5-flash`);
     Logger.log('GEMINI-WRAPPER', `System prompt length: ${systemPrompt.length}, User prompt length: ${userPrompt.length}`);
     
     // Log total input length for debugging
@@ -80,8 +80,8 @@ export async function POST(request: NextRequest) {
     const timeoutId = setTimeout(() => controller.abort(), 120000);
 
     try {
-      // Use Gemini 2.5 Pro model for better quality
-      const model = genAI.getGenerativeModel({ model: 'gemini-2.5-pro' });
+      // Use Gemini model with good free tier support
+      const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
 
       // Enhance the system prompt for JSON requests
       let enhancedSystemPrompt = systemPrompt;
@@ -103,11 +103,6 @@ If you cannot provide the requested content due to any restrictions, respond wit
       // Combine system prompt and user prompt for Gemini
       const combinedPrompt = `${enhancedSystemPrompt}\n\nUser request: ${userPrompt}`;
 
-      // Log the exact prompt being sent for debugging
-      console.log('🚨 GEMINI COMBINED PROMPT (first 1000 chars):', combinedPrompt.substring(0, 1000));
-      console.log('🚨 GEMINI COMBINED PROMPT (last 500 chars):', combinedPrompt.substring(Math.max(0, combinedPrompt.length - 500)));
-      console.log('🚨 GEMINI PROMPT TOTAL LENGTH:', combinedPrompt.length);
-
       Logger.log('GEMINI-WRAPPER', 'Sending request to Gemini', {
         combinedPromptLength: combinedPrompt.length,
         expectsJson,
@@ -123,22 +118,22 @@ If you cannot provide the requested content due to any restrictions, respond wit
 
       // For JSON requests, use Gemini's structured output feature
       if (expectsJson) {
-        // Temporarily disable structured output to test if it's causing empty responses
-        // generationConfig.responseMimeType = "application/json";
-        // generationConfig.responseSchema = {
-        //   type: "object",
-        //   properties: {
-        //     points: {
-        //       type: "array",
-        //       items: {
-        //         type: "string"
-        //       }
-        //     }
-        //   },
-        //   required: ["points"]
-        // };
-        
-        console.log('🚨 GEMINI: Structured JSON output DISABLED for testing');
+        generationConfig.responseMimeType = "application/json";
+        // Add a basic JSON schema for our points structure
+        generationConfig.responseSchema = {
+          type: "object",
+          properties: {
+            points: {
+              type: "array",
+              items: {
+                type: "string"
+              },
+              minItems: 4,
+              maxItems: 4
+            }
+          },
+          required: ["points"]
+        };
       }
       
       const result = await model.generateContent({
@@ -162,60 +157,13 @@ If you cannot provide the requested content due to any restrictions, respond wit
         assistantMessage = response.text() || '';
       } catch (textError) {
         Logger.error('GEMINI-WRAPPER', 'Error extracting text from Gemini response:', textError);
-        
-        // Try to extract from content parts if direct text() fails
-        try {
-          const content = response?.candidates?.[0]?.content;
-          if (content?.parts && content.parts.length > 0) {
-            assistantMessage = content.parts.map((part: any) => part.text || '').join('');
-          }
-        } catch (fallbackError) {
-          Logger.error('GEMINI-WRAPPER', 'Fallback content extraction also failed:', fallbackError);
-        }
-        
-        if (!assistantMessage) {
-          throw new Error('Failed to extract any text from Gemini response');
-        }
-      }
-      
-      // Special handling for empty content with successful completion
-      if ((!assistantMessage || assistantMessage.trim() === '') && response?.candidates?.[0]?.finishReason === 'STOP') {
-        Logger.warn('GEMINI-WRAPPER', 'Gemini completed successfully but returned empty content - this may be due to overly restrictive JSON schema');
-        
-        // For JSON requests, try to return a fallback response
-        if (expectsJson) {
-          Logger.log('GEMINI-WRAPPER', 'Returning fallback JSON response due to empty content');
-          const fallbackResponse = JSON.stringify({
-            points: [
-              "Content generation was restricted by safety filters or schema constraints",
-              "Try adjusting the prompt to be less specific or confrontational",
-              "The model completed processing but returned no content",
-              "This may be due to the structured JSON output requirements"
-            ]
-          });
-          
-          return NextResponse.json({ 
-            response: fallbackResponse,
-            timestamp: Date.now(),
-            tokens: {
-              prompt: response.usageMetadata?.promptTokenCount || 0,
-              completion: response.usageMetadata?.candidatesTokenCount || 0,
-              total: response.usageMetadata?.totalTokenCount || 0
-            }
-          });
-        }
+        throw new Error('Failed to extract text from Gemini response');
       }
       
       // Validate that we got a non-empty response
       if (!assistantMessage || assistantMessage.trim() === '') {
         const finishReason = response?.candidates?.[0]?.finishReason || 'unknown';
         const safetyRatings = response?.candidates?.[0]?.safetyRatings || [];
-        
-        // Log the FULL raw response for debugging
-        console.error('🚨 GEMINI RAW RESPONSE OBJECT:', JSON.stringify(response, null, 2));
-        console.error('🚨 GEMINI CANDIDATES:', JSON.stringify(response?.candidates, null, 2));
-        console.error('🚨 GEMINI FINISH REASON:', finishReason);
-        console.error('🚨 GEMINI SAFETY RATINGS:', JSON.stringify(safetyRatings, null, 2));
         
         // Check if it was blocked by safety filters
         const wasBlocked = finishReason === 'SAFETY' || 
@@ -227,14 +175,13 @@ If you cannot provide the requested content due to any restrictions, respond wit
           finishReason,
           safetyRatings,
           wasBlocked,
-          candidatesLength: response?.candidates?.length || 0,
-          fullResponse: JSON.stringify(response, null, 2)
+          candidatesLength: response?.candidates?.length || 0
         });
         
         if (wasBlocked) {
-          throw new Error(`Gemini blocked the request due to safety restrictions (${finishReason}). Try rephrasing your request to be less confrontational or controversial. RAW RESPONSE: ${JSON.stringify(response, null, 2)}`);
+          throw new Error(`Gemini blocked the request due to safety restrictions (${finishReason}). Try rephrasing your request to be less confrontational or controversial.`);
         } else {
-          throw new Error(`Gemini returned empty response (finish reason: ${finishReason}). This may be due to API issues or the model being unable to generate content for this request. RAW RESPONSE: ${JSON.stringify(response, null, 2)}`);
+          throw new Error(`Gemini returned empty response (finish reason: ${finishReason}). This may be due to API issues or the model being unable to generate content for this request.`);
         }
       }
       

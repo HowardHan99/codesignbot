@@ -117,7 +117,7 @@ const AntagoInteract: React.FC<AntagoInteractProps> = ({
   
   const [simplifiedResponses, setSimplifiedResponses] = useState<string[]>([]);
   const [selectedTone, setSelectedTone] = useState<string>('');
-  const [selectedProvider, setSelectedProvider] = useState<'openai' | 'gemini'>('gemini'); // Default to gemini
+  const [selectedProvider, setSelectedProvider] = useState<'openai' | 'gemini'>('openai'); // Default to openai
   const [synthesizedPoints, setSynthesizedPoints] = useState<string[]>([]);
   const [designChallenge, setDesignChallenge] = useState<string>('');
   const [consensusPoints, setConsensusPoints] = useState<string[]>([]);
@@ -160,23 +160,14 @@ const AntagoInteract: React.FC<AntagoInteractProps> = ({
 
   // Initialize provider from configuration service after component mounts
   useEffect(() => {
-    console.log(`🚀 AntagoInteract initializing...`);
     const aiConfig = ConfigurationService.getAiConfig();
-    console.log(`🚀 Initial AI config from service:`, aiConfig);
-    console.log(`🚀 Setting selectedProvider to: ${aiConfig.provider}`);
     setSelectedProvider(aiConfig.provider);
   }, []);
   
   // Effect to update configuration when provider changes
   useEffect(() => {
-    console.log(`🔄 Provider change detected: ${selectedProvider}`);
-    
     // Update the configuration service when provider changes
     ConfigurationService.overrideAiConfig({ provider: selectedProvider });
-    
-    // Verify the configuration was updated
-    const updatedConfig = ConfigurationService.getAiConfig();
-    console.log(`🔧 AI config after override:`, updatedConfig);
     
     // Clear cached responses when provider changes to ensure fresh responses
     responseStore.clear();
@@ -185,21 +176,6 @@ const AntagoInteract: React.FC<AntagoInteractProps> = ({
     setStoredThinkingFullResponses({ normal: '' });
     setStoredThinkingSimplifiedResponses({ normal: '' });
     console.log(`🔄 Cleared all cached responses due to provider change to: ${selectedProvider}`);
-
-    // Reset processing guards so the next generation will run with the new provider
-    console.log(`🔄 Resetting processing guards - before: processed=${processedRef.current}, processing=${processingRef.current}`);
-    processedRef.current = false;
-    processingRef.current = false;
-    console.log(`🔄 Resetting processing guards - after: processed=${processedRef.current}, processing=${processingRef.current}`);
-
-    // Force re-process current notes using the new provider
-    // Call processNotes directly instead of using Promise.resolve
-    if (stickyNotes && stickyNotes.length > 0) {
-      console.log(`🔄 Force re-processing ${stickyNotes.length} notes with provider: ${selectedProvider}`);
-      processNotes(stickyNotes, true).catch(console.error);
-    } else {
-      console.log(`🔄 No sticky notes to process`);
-    }
   }, [selectedProvider]);
 
   // Save to localStorage whenever useThinkingDialogue changes
@@ -246,13 +222,6 @@ const AntagoInteract: React.FC<AntagoInteractProps> = ({
    */
   const processNotes = useCallback(async (notes: string[], forceProcess: boolean = false) => {
     const startTime = Date.now(); // Define startTime
-    
-    console.log(`🔄 processNotes called with ${notes.length} notes, forceProcess=${forceProcess}`);
-    console.log(`🔄 Current processing guards: processed=${processedRef.current}, processing=${processingRef.current}`);
-    
-    // Get current AI config to log which provider will be used
-    const currentAiConfig = ConfigurationService.getAiConfig();
-    console.log(`🔄 Current AI provider: ${currentAiConfig.provider}`);
 
     // === CLEAR CACHED DATA FOR NEW INTERACTION ===
     // Reset user tagging mappings to prevent caching across sessions
@@ -263,20 +232,17 @@ const AntagoInteract: React.FC<AntagoInteractProps> = ({
 
     // Prevent concurrent processing
     if (processingRef.current && !forceProcess) {
-      console.log('🔄 Skipping: Already processing and not forcing');
       Logger.log('AntagoInteract', 'Already processing, skipping request');
       return;
     }
     
     // Don't process if already processed and not forcing
     if (processedRef.current && !forceProcess) {
-      console.log('🔄 Skipping: Already processed and not forcing');
       Logger.log('AntagoInteract', 'Notes already processed, skipping processing');
       return;
     }
     
-    console.log(`🔄 Proceeding with processing using provider: ${currentAiConfig.provider}`);
-    Logger.log('AntagoInteract', `Processing ${notes.length} notes`, { forceProcess, provider: currentAiConfig.provider });
+    Logger.log('AntagoInteract', `Processing ${notes.length} notes`, { forceProcess });
     
     try {
       // Mark as processing
@@ -767,11 +733,6 @@ const AntagoInteract: React.FC<AntagoInteractProps> = ({
       console.log('🎯 === END SIMPLIFIED GENERATION ===');
       
       try {
-        console.log(`🤖 About to call OpenAIService.generateComprehensiveAnalysis`);
-        console.log(`🤖 selectedProvider state: ${selectedProvider}`);
-        console.log(`🤖 Current AI config: ${JSON.stringify(ConfigurationService.getAiConfig())}`);
-        
-        // Generate analysis using OpenAI service
         const comprehensiveResults = await OpenAIService.generateComprehensiveAnalysis(
           enhancedMessageWithContext,
           {
@@ -1027,8 +988,7 @@ const AntagoInteract: React.FC<AntagoInteractProps> = ({
     // Removed many dependencies that cause unnecessary re-renders
     // Keep only essential ones that truly require re-processing
     sessionId,
-    incorporateSuggestions,
-    selectedProvider  // Add selectedProvider to ensure callback is recreated when provider changes
+    incorporateSuggestions
   ]);
 
   // Process notes when they change or when shouldRefresh is true
@@ -1040,7 +1000,6 @@ const AntagoInteract: React.FC<AntagoInteractProps> = ({
         stickyNotes: stickyNotes.map(note => note.substring(0, 100)), // Truncate for performance
         shouldRefresh,
         sessionId,
-        selectedProvider, // Include provider in state signature
         designChallenge: designChallenge.substring(0, 100), // Truncate for performance
         timestamp: shouldRefresh ? Math.floor(Date.now() / 1000) : 0 // Use seconds to batch calls within same second
       });
@@ -1088,7 +1047,7 @@ const AntagoInteract: React.FC<AntagoInteractProps> = ({
         isProcessing: processingRef.current
       });
     }
-  }, [stickyNotes, shouldRefresh, sessionId, designChallenge, selectedProvider]);
+  }, [stickyNotes, shouldRefresh, sessionId, designChallenge]);
 
   /**
    * Toggle between standard and thinking dialogue enhanced analysis
