@@ -78,7 +78,7 @@ export default function Page() {
           return;
         }
 
-        const additionalAuths = Array.from(storedTokens.entries()).map(([boardId, token]) => ({
+        const additionalAuths = Array.from(storedTokens.keys()).map((boardId) => ({
           boardId,
           authUrl: defaultAuth.authUrl,
           isAuthorized: true,

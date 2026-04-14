@@ -26,7 +26,7 @@ export const DesignThemeDisplay: React.FC<DesignThemeDisplayProps> = ({ refreshT
   const [themes, setThemes] = useState<DesignTheme[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
+  // Removed local generation controls; generation is handled in DesignDecisions
   
   // Load themes on mount and when refreshTrigger changes
   useEffect(() => {
@@ -129,25 +129,7 @@ export const DesignThemeDisplay: React.FC<DesignThemeDisplayProps> = ({ refreshT
     loadThemes();
   };
   
-  // Handle generate themes button click
-  const handleGenerateThemes = async () => {
-    try {
-      setIsGenerating(true);
-      console.log("DesignThemeDisplay: Generating new themes...");
-      
-      await DesignThemeService.generateAndVisualizeThemes(false);
-      
-      // Wait a moment for the themes to be created
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      
-      await loadThemes();
-    } catch (err) {
-      console.error('DesignThemeDisplay: Error generating themes:', err);
-      setError('Failed to generate themes. Please try again.');
-    } finally {
-      setIsGenerating(false);
-    }
-  };
+  // Generation of themes is orchestrated by the parent component
   
   // Toggle theme selection
   const toggleThemeSelection = (themeIndex: number) => {
@@ -265,47 +247,11 @@ export const DesignThemeDisplay: React.FC<DesignThemeDisplayProps> = ({ refreshT
     );
   }
   
-  // Empty state
+  // Empty state (no local actions here; parent provides controls)
   if (themes.length === 0) {
     return (
       <div className="design-theme-empty" style={{ textAlign: 'center', padding: '10px' }}>
-        <p style={{ marginBottom: '10px' }}>No design themes found.</p>
-        <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-          <button 
-            onClick={handleRefresh}
-            disabled={loading || isGenerating}
-            style={{
-              padding: '6px 10px',
-              borderRadius: '4px',
-              border: '1px solid #ccc',
-              backgroundColor: '#f0f0f0',
-              cursor: (loading || isGenerating) ? 'not-allowed' : 'pointer',
-              fontSize: '14px'
-            }}
-          >
-            {loading ? 'Refreshing...' : 'Refresh Themes'}
-          </button>
-          <button 
-            onClick={handleGenerateThemes}
-            disabled={loading || isGenerating}
-            style={{
-              padding: '6px 10px',
-              borderRadius: '4px',
-              border: '1px solid #ccc',
-              backgroundColor: '#e6f7ff',
-              cursor: (loading || isGenerating) ? 'not-allowed' : 'pointer',
-              fontSize: '14px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px'
-            }}
-          >
-            {isGenerating ? 'Generating...' : 'Generate Themes'}
-            {isGenerating && (
-              <span style={{ display: 'inline-block', animation: 'spin 1s linear infinite' }}>↻</span>
-            )}
-          </button>
-        </div>
+        <p style={{ marginBottom: '0' }}>No design themes found.</p>
       </div>
     );
   }

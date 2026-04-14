@@ -34,11 +34,12 @@ export async function GET(request: NextRequest) {
             accessToken: '',
           };
         },
-        set: async (userId: string, state: StorageState | undefined) => {
+        set: async (_userId: string, state: StorageState | undefined) => {
           if (state) {
             savedState = state;
+            const cookieStore = await cookies();
             // Save the tokens in a cookie with options
-            cookies().set(tokensCookie, JSON.stringify(state), {
+            cookieStore.set(tokensCookie, JSON.stringify(state), {
               httpOnly: true,
               secure: process.env.NODE_ENV === 'production',
               sameSite: 'lax',

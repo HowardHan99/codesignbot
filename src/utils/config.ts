@@ -109,9 +109,9 @@ export const inclusiveDesignConfig = {
 
 // AI provider configuration
 export const aiConfig = {
-  provider: 'gemini' as 'openai' | 'gemini', // Default to Gemini
+  provider: 'openai' as 'openai' | 'gemini', // Default to OpenAI
   models: {
-    openai: 'gpt-4.1', // Default to GPT-4.1
+    openai: 'gpt-4.1-mini', // Default to GPT-4.1 Mini
     gemini: 'gemini-2.5-pro'
   },
   // Some utility functions always use OpenAI regardless of main provider setting

@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
     if (isVisionRequest) {
       actualModel = 'gpt-4-vision-preview';
     } else {
-      actualModel = useGpt4 ? 'gpt-4.1' : 'gpt-4o-mini';
+      actualModel = useGpt4 ? 'gpt-4.1-mini' : 'gpt-4o-mini';
     }
 
     // Log request basics (without exposing full content for privacy)
@@ -121,7 +121,7 @@ export async function POST(request: NextRequest) {
       }
 
       const response = await openai.chat.completions.create({
-        model: useGpt4 ? 'gpt-4.1' : 'gpt-4o-mini',
+        model: useGpt4 ? 'gpt-4.1-mini' : 'gpt-4o-mini',
         messages: [
           { role: 'system', content: enhancedSystemPrompt },
           { role: 'user', content: userPrompt },

@@ -5,11 +5,13 @@ const MIRO_API_URL = 'https://api.miro.com/v2';
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const { id } = await params;
+
     // Get auth token from both cookies and request headers
-    const cookieStore = cookies();
+    const cookieStore = await cookies();
     const tokens = cookieStore.get('miro_tokens')?.value || request.headers.get('x-miro-token');
     const state = tokens ? JSON.parse(tokens) : {};
     const accessToken = state.accessToken;
@@ -39,14 +41,14 @@ export async function GET(
 
     console.log('Fetching image metadata for:', {
       boardId,
-      imageId: params.id,
+      imageId: id,
       format,
       hasToken: !!accessToken
     });
 
     // First get the image metadata
     const metadataResponse = await fetch(
-      `${MIRO_API_URL}/boards/${boardId}/images/${params.id}?format=${format}`,
+      `${MIRO_API_URL}/boards/${boardId}/images/${id}?format=${format}`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,

@@ -40,10 +40,7 @@ export class OpenAIService {
     try {
       // Create an AbortController for timeout handling
       const controller = new AbortController();
-      // Increase timeout for Gemini requests to 120s
-      const isGeminiEndpoint = endpoint.includes('gemini');
-      const timeoutMs = isGeminiEndpoint ? 120000 : 60000;
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs); // dynamic timeout
+      const timeoutId = setTimeout(() => controller.abort(), 60000); // 60 second timeout
       
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -67,7 +64,7 @@ export class OpenAIService {
     } catch (error: any) {
       console.error('Error in AI API request:', error);
       if (error.name === 'AbortError') {
-        throw new Error('API request timed out');
+        throw new Error('API request timed out after 60 seconds');
       }
       throw error; // Re-throw for handling upstream
     }
@@ -127,7 +124,6 @@ Requirements:
 - YOU CAN USE AGGRESSIVE TONE TO PUSHBACK TO THE DESIGN PROPOSALS. BE ADVERSARIAL AND CONFRONTATIONAL.
 - POINTS SHOULD BE CONCISE AND SUITABLE FOR STICKY NOTE LENGTH, WHICH IS ABOUT 70 WORDS
 - DON'T BE 70 WORDS LONGER BUT ALSO DON'T BE TOO SHORT
-- DON'T BE TOO VERBOSE.
 - THE OBJECTIONS CAN BE PHRASED AS QUESTIONS OR STATEMENTS.
 - FOCUS ON CONCEPTUAL CONCERNS THAT WOULD CREATE PUSHBACK, OPPOSITION, OR RESISTANCE AT THIS IDEATION STAGE - NOT IMPLEMENTATION CONCERNS OR TOO MUCH DETAIL.
 - DON'T USE ANY REAL COMMUNITY NAMES OR LOCATIONS IN THE POINTS
@@ -156,6 +152,12 @@ IMPORTANT: If user feedback or directions are provided in the prompt, you MUST e
     // Use custom prompt if provided, otherwise use base prompt
     let systemPrompt = customSystemPrompt || BASE_SYSTEM_PROMPT;
 
+    // Add RAG content to system prompt for caching optimization
+    // When design proposals don't change, this allows the system prompt (including RAG content) to be cached
+    // if (ragContent) {
+    //   systemPrompt += `\n\n--- EXTERNAL KNOWLEDGE & RESEARCH INSIGHTS ---\nConsider these research insights and external knowledge when generating your analysis:Use this information to inform your critique but don't directly reference it unless highly relevant.`;
+    // }
+
     // Add synthesized RAG insights to system prompt for caching optimization
     if (synthesizedRagInsights) {
       systemPrompt += `\n\n--- SYNTHESIZED RAG INSIGHTS (EXAMPLES & CONSIDERATIONS) ---\nConsider these synthesized insights and examples when generating your analysis:\n\n${synthesizedRagInsights}\n\nUse these insights to inform your critique but don't directly reference them unless highly relevant.`;
@@ -173,12 +175,9 @@ IMPORTANT: If user feedback or directions are provided in the prompt, you MUST e
       userGuidanceNotes.push("discarded criticism patterns");
     }
     
-    // Check for user feedback in the user prompt (support multiple labels)
-    const incorporateSuggestionsLabels = [
-      'Previous User Define Directions',
-      'Previous User Feedback & Suggestions'
-    ];
-    const hasFeedback = incorporateSuggestionsLabels.some(label => userPrompt.includes(label));
+    // Check for user feedback in the user prompt
+    const incorporateSuggestionsLabel = "Previous User Define Directions: these are the directions that users want to go in OR SUGGESTIONS FOR THE GENERATION, CONSIDER THESE";
+    const hasFeedback = userPrompt.includes(incorporateSuggestionsLabel);
     if (hasFeedback) {
       userGuidanceNotes.push("user feedback/directions");
     }
@@ -260,7 +259,7 @@ Instructions:
 2. Generate stakeholder pushback that specifically responds to or builds upon what the user has highlighted
 3. If the user suggests exploring certain stakeholder groups, conflicts, or aspects, voice opposition and concerns from those perspectives
 4. Build upon partially addressed issues with more nuanced stakeholder resistance and objections
-5. Ensure the feedback fundamentally shapes the type of pushback you voice.
+5. Ensure the feedback fundamentally shapes the type of pushback and opposition you generate
 
 The remaining 2 points can address other aspects of the design, but the user's feedback should be the primary driver of the stakeholder pushback you voice.`
       );
@@ -269,7 +268,7 @@ The remaining 2 points can address other aspects of the design, but the user's f
     // Handle existing antagonistic points (detailed content in user prompt)
     if (hasExistingPoints) {
       messageParts.push(
-        `\n\n--- EXISTING ANTAGONISTIC POINTS (DETAILED) ---\nThere are some exsiting critique points. You MUST generate points that are DIFFERENT in content, focus, or approach to these existing points. DON'T REPEAT THE SAME STAKEHOLDER GROUPS AND THE SAME CONCERNS. YOU SHOULD FIND NEW ANGLES FROM THE DESIGN PROPOSALS, SUCH AS DIFFERENT FEATURES, THEMES, OR RELATIONSHIPS BETWEEN THE FEATURES.`
+        `\n\n--- EXISTING ANTAGONISTIC POINTS (DETAILED) ---\nThere are some exsiting critique points. You MUST generate points that are DIFFERENT in content, focus, or approach to these existing points. DON'T REPEAT THE SAME STAKEHOLDER GROUPS AND THE SAME CONCERNS. YOU SHOULD FIND NEW ANGLES FROM THE DESIGN PROPOSALS, SUCH AS DIFFERENT FEATURES, THEMES, OR RELATIONSHIPS BETWEEN THE FEATURES AND `
       );
     }
 
@@ -284,15 +283,6 @@ The remaining 2 points can address other aspects of the design, but the user's f
   ]
 }`;
 
-    // Normalize prompts to reduce variance
-    const normalizeWhitespace = (text: string) => text
-      .replace(/\r\n/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-
-    systemPrompt = normalizeWhitespace(systemPrompt);
-    const finalUserPrompt = normalizeWhitespace(messageParts.join('\n'));
-
     const MAX_RETRIES = 3;
     
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -304,34 +294,20 @@ The remaining 2 points can address other aspects of the design, but the user's f
         console.log('GENERATION SYSTEM PROMPT:');
         console.log(systemPrompt);
         console.log('GENERATION USER PROMPT:');
-        console.log(finalUserPrompt);
+        console.log(messageParts.join('\n'));
         
         // Determine API endpoint based on provider
         const endpoint = selectedProvider === 'gemini' ? '/api/geminiwrap' : '/api/openaiwrap';
         
-        console.log(`🤖 OpenAIService.generateAnalysis - Using provider: ${selectedProvider}`);
-        console.log(`🤖 OpenAIService.generateAnalysis - Calling endpoint: ${endpoint}`);
-        console.log(`🤖 OpenAIService.generateAnalysis - Attempt ${attempt}/${MAX_RETRIES}`);
-        
-        // Build request body conditionally for provider
-        const requestBody: any = {
-          userPrompt: finalUserPrompt,
+        const result = await this.makeRequest(endpoint, {
+          userPrompt: messageParts.join('\n'),
           systemPrompt,
-          expectsJson: true
-        };
-        if (selectedProvider === 'openai') {
-          requestBody.useGpt4 = true;
-        } else {
-          // Hint for gemini wrapper to return JSON
-          requestBody.responseMimeType = 'application/json';
-        }
-        
-        console.log(`🤖 OpenAIService.generateAnalysis - Request body keys: ${Object.keys(requestBody).join(', ')}`);
-        
-        const result = await this.makeRequest(endpoint, requestBody);
+          useGpt4: true,
+          expectsJson: true // Signal that we expect JSON response
+        });
 
         Logger.log('OPENAI-API', `request to ${selectedProvider} for stakeholder pushback generation with JSON format`, {
-          userPrompt: finalUserPrompt,
+          userPrompt: messageParts.join('\n'),
           systemPrompt: systemPrompt,
           expectsJson: true,
           attempt: attempt,
@@ -352,72 +328,22 @@ The remaining 2 points can address other aspects of the design, but the user's f
           continue; // Try again
         }
 
-        // Parse JSON response with normalization
-        let parsedResponse: any;
-        const raw = result.response;
-
-        const extractFirstJson = (text: string): string | null => {
-          // Strip code fences if present
-          const stripped = text
-            .replace(/^```[a-zA-Z]*\n?/m, '')
-            .replace(/```$/m, '')
-            .trim();
-          // Find first JSON object
-          const start = stripped.indexOf('{');
-          if (start === -1) return null;
-          // Attempt to find matching closing brace using a simple stack
-          let depth = 0;
-          for (let i = start; i < stripped.length; i++) {
-            if (stripped[i] === '{') depth++;
-            else if (stripped[i] === '}') depth--;
-            if (depth === 0) {
-              return stripped.substring(start, i + 1);
-            }
-          }
-          return null;
-        };
-
+        // Parse JSON response
+        let parsedResponse;
         try {
-          parsedResponse = JSON.parse(raw);
+          parsedResponse = JSON.parse(result.response);
         } catch (parseError) {
-          // Try to extract JSON block
-          const candidate = extractFirstJson(raw);
-          if (candidate) {
-            try {
-              parsedResponse = JSON.parse(candidate);
-            } catch (innerError) {
-              console.error(`JSON parsing failed after extraction on attempt ${attempt}, candidate:`, candidate);
-              Logger.error('OPENAI-API', `Failed to parse extracted JSON on attempt ${attempt}:`, {
-                error: innerError,
-                extracted: candidate.substring(0, 500),
-                provider: selectedProvider
-              });
-            }
-          }
-
-          if (!parsedResponse) {
-            console.error(`JSON parsing failed on attempt ${attempt}, raw response:`, result.response);
-            Logger.error('OPENAI-API', `Failed to parse JSON response from ${selectedProvider} on attempt ${attempt}:`, {
-              error: parseError,
-              rawResponse: result.response.substring(0, 500),
-              provider: selectedProvider
-            });
-          }
-        }
-
-        // If still not parsed, try to salvage points
-        if (!parsedResponse) {
-          const salvaged = this.extractPointsFromMalformedResponse(raw);
-          if (salvaged.length >= 4) {
-            const points = salvaged.slice(0, 4);
-            console.log(`JSON GENERATION COMPLETE - Attempt ${attempt} salvaged ${points.length} points from malformed response`);
-            return JSON.stringify({ points });
-          }
-
+          console.error(`JSON parsing failed on attempt ${attempt}, raw response:`, result.response);
+          Logger.error('OPENAI-API', `Failed to parse JSON response from ${selectedProvider} on attempt ${attempt}:`, {
+            error: parseError,
+            rawResponse: result.response.substring(0, 500),
+            provider: selectedProvider
+          });
+          
           if (attempt === MAX_RETRIES) {
-            throw new Error(`Failed to get valid JSON response from ${selectedProvider} after ${MAX_RETRIES} attempts. Last response: ${raw.substring(0, 200)}`);
+            throw new Error(`Failed to get valid JSON response from ${selectedProvider} after ${MAX_RETRIES} attempts. Last response: ${result.response.substring(0, 200)}`);
           }
-          continue; // retry
+          continue; // Try again
         }
 
         // Validate response structure
@@ -425,12 +351,6 @@ The remaining 2 points can address other aspects of the design, but the user's f
           Logger.error('OPENAI-API', `Invalid JSON response structure on attempt ${attempt}:`, parsedResponse);
           
           if (attempt === MAX_RETRIES) {
-            // Try to salvage on final attempt
-            const salvaged = this.extractPointsFromMalformedResponse(raw);
-            if (salvaged.length >= 4) {
-              const points = salvaged.slice(0, 4);
-              return JSON.stringify({ points });
-            }
             throw new Error(`Invalid JSON response structure after ${MAX_RETRIES} attempts`);
           }
           continue; // Try again
@@ -443,12 +363,6 @@ The remaining 2 points can address other aspects of the design, but the user's f
           Logger.log('OPENAI-API', `Only got ${points.length} points on attempt ${attempt}, need 4`);
           
           if (attempt === MAX_RETRIES) {
-            // Try to salvage missing points on final attempt
-            const salvaged = this.extractPointsFromMalformedResponse(raw);
-            if (salvaged.length >= 4) {
-              points = salvaged.slice(0, 4);
-              return JSON.stringify({ points });
-            }
             throw new Error(`Could not get 4 valid points after ${MAX_RETRIES} attempts`);
           }
           continue; // Try again
@@ -501,16 +415,6 @@ The remaining 2 points can address other aspects of the design, but the user's f
     
     if (pushbackPatterns.length >= 3) {
       return pushbackPatterns;
-    }
-    
-    // Also support "might push back:" patterns
-    const mightPushbackPatterns = response.split('\n')
-      .map(line => line.trim())
-      .filter(line => line.toLowerCase().includes('might push back:'))
-      .slice(0, 4);
-
-    if (mightPushbackPatterns.length >= 3) {
-      return mightPushbackPatterns;
     }
     
     // Fallback: Try to find older "might disagree:" patterns

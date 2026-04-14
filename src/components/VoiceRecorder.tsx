@@ -12,7 +12,7 @@ import { InclusiveDesignCritiqueService } from '../services/inclusiveDesignCriti
 import { Logger } from '../utils/logger';
 
 // Log context for this module
-const LOG_CONTEXT = 'VoiceRecorder';
+const LOG_CONTEXT = 'VOICE-UI';
 
 interface VoiceRecorderProps {
   mode: 'decision' | 'response';
@@ -25,23 +25,18 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
   onNewPoints,
   enableRealTimeCritique = false
 }) => {
-  const [isRecording, setIsRecording] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [transcriptionBuffer, setTranscriptionBuffer] = useState<string[]>([]);
-  const [recordingError, setRecordingError] = useState<string | null>(null);
-  const [critiqueModeEnabled, setCritiqueModeEnabled] = useState(enableRealTimeCritique);
+  // UI state based on SimplifiedVoiceService status
+  const [currentStatus, setCurrentStatus] = useState<RecordingStatus>(SimplifiedVoiceService.getStatus());
   const [recordingDuration, setRecordingDuration] = useState(0);
-  
-  // Add chunk counter to track text widget positioning
-  const [chunkCounter, setChunkCounter] = useState(0);
+  const [critiqueModeEnabled, setCritiqueModeEnabled] = useState(enableRealTimeCritique);
   
   // Timer for duration display
   const [durationTimer, setDurationTimer] = useState<NodeJS.Timeout | null>(null);
-
+  
   // Check for browser compatibility
   useEffect(() => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setRecordingError('Browser does not support voice recording.');
+      setCurrentStatus(prev => ({ ...prev, error: 'Browser does not support voice recording.' }));
     }
   }, []);
   
@@ -58,216 +53,234 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
   
   // Update duration timer based on recording status
   useEffect(() => {
-    if (isRecording) {
+    if (currentStatus.isRecording) {
       const timer = setInterval(() => {
         setRecordingDuration(prev => prev + 1);
       }, 1000);
       setDurationTimer(timer);
-      
-      return () => {
-        clearInterval(timer);
-      };
     } else {
       if (durationTimer) {
         clearInterval(durationTimer);
         setDurationTimer(null);
       }
-      if (!isProcessing) {
+      if (!currentStatus.isProcessing) {
         setRecordingDuration(0); // Reset duration when not recording or processing
       }
     }
-  }, [isRecording, isProcessing]);
+  }, [currentStatus.isRecording, currentStatus.isProcessing]);
   
   /**
    * Handler for chunks of transcribed speech received from the service.
    */
   const handleTranscriptionChunk = async (transcription: string) => {
     if (!transcription || transcription.trim().length === 0) {
-      Logger.warn(LOG_CONTEXT, 'Empty transcription chunk received, skipping');
+      Logger.warn(LOG_CONTEXT, 'Empty transcription chunk received');
       return;
     }
 
-    Logger.log(LOG_CONTEXT, `Processing transcription chunk: "${transcription.substring(0, 100)}..."`);
+    Logger.log(LOG_CONTEXT, `Transcription chunk received (${transcription.length} chars)`);
+    setCurrentStatus(prev => ({ ...prev, error: undefined })); // Clear previous errors
     
-    // Clean up the transcription text
-    const cleanedChunk = transcription.trim();
-    
-    if (cleanedChunk.length === 0) {
-      Logger.warn(LOG_CONTEXT, 'Cleaned chunk is empty, skipping');
-      return;
-    }
-
     try {
-      // Increment chunk counter
-      const currentChunkNumber = chunkCounter + 1;
-      setChunkCounter(currentChunkNumber);
-
-      // Get the frame for this mode
-      const frameName = StickyNoteService.getFrameNameForMode(mode);
-      const miroFrame = await StickyNoteService.ensureFrameExists(frameName);
+      // Process chunk into structured points for sticky notes using the updated service
+      Logger.log(LOG_CONTEXT, 'Processing chunk transcript for sticky notes...');
       
-      if (!miroFrame) {
-        Logger.error(LOG_CONTEXT, `Failed to get or create frame: ${frameName}`);
-        return;
-      }
-
-      Logger.log(LOG_CONTEXT, `Creating text widget for chunk #${currentChunkNumber} in frame: ${frameName}`);
+      // Clean up the transcription without splitting
+      const cleanedChunk = await TranscriptProcessingService.fixTyposAndPunctuationOnly(transcription);
+      Logger.log(LOG_CONTEXT, `Cleaned chunk (${cleanedChunk.length} chars): "${cleanedChunk.substring(0, 50)}..."`);
       
-      // Calculate position for this chunk (stack vertically)
-      const textWidgetSpacing = 250; // Space between text widgets
-      const yOffset = (currentChunkNumber - 1) * textWidgetSpacing;
+      // Process the cleaned chunk into sticky note segments
+      const processedPoints = await TranscriptProcessingService.processTranscript(cleanedChunk);
+      Logger.log(LOG_CONTEXT, `Processed chunk into ${processedPoints.length} points for stickies`);
       
-      // Create timestamp for the chunk
-      const timestamp = new Date().toLocaleTimeString();
-      const chunkTitle = `Voice Chunk ${currentChunkNumber} (${timestamp})`;
-      
-      // Create text widget with the raw transcription
-      const textWidget = await StickyNoteService.createMiroTextWidget(
-        miroFrame,
-        cleanedChunk,
-        {
-          x: miroFrame.x + 20, // Small offset from frame edge
-          y: miroFrame.y + 50 + yOffset, // Position below previous chunks
-          width: Math.min(miroFrame.width * 0.9, 800),
-          title: chunkTitle,
-          style: { 
-            textAlign: 'left', 
-            fontSize: 12, 
-            backgroundColor: '#f0f8ff', // Light blue background for voice chunks
-            borderColor: '#4a90e2',
-            borderWidth: 1,
-            padding: 12
-          }
+      // Pass processed points to the parent component via onNewPoints
+      if (processedPoints.length > 0) {
+        onNewPoints(processedPoints.map(p => p.proposal));
+        
+        // Get any data needed for creating sticky notes
+        const designDecisions = await InclusiveDesignCritiqueService.getDesignDecisions();
+        const frameName = StickyNoteService.getFrameNameForMode(mode);
+        
+        // Create sticky notes using a simpler approach - max one sticky per chunk
+        // This helps prevent overlap issues and excessive notes
+        if (processedPoints.length === 1) {
+          // If only one point, use it directly
+          Logger.log(LOG_CONTEXT, `Creating 1 sticky note for chunk in frame: ${frameName}...`);
+          await StickyNoteService.createStickyNotesFromPoints(
+            frameName,
+            processedPoints,
+            mode,
+            designDecisions
+          );
+        } else {
+          // If multiple points, combine them into a single point to avoid excessive notes during live chunks
+          const combinedText = processedPoints.map(p => p.proposal).join('\n\n');
+          const singlePoint = [{
+            proposal: combinedText,
+            category: 'General'
+          }];
+          
+          Logger.log(LOG_CONTEXT, `Creating 1 combined sticky note for ${processedPoints.length} points in frame: ${frameName}...`);
+          await StickyNoteService.createStickyNotesFromPoints(
+            frameName,
+            singlePoint,
+            mode,
+            designDecisions
+          );
         }
-      );
-      
-      if (textWidget) {
-        Logger.log(LOG_CONTEXT, `Successfully created text widget for chunk #${currentChunkNumber} (ID: ${textWidget.id})`);
         
-        // Add the transcription to buffer for potential final processing
-        setTranscriptionBuffer(prev => [...prev, cleanedChunk]);
-        
-        // Call parent callback with the raw transcription if needed
-        if (onNewPoints) {
-          onNewPoints([cleanedChunk]);
+        // Run critique if enabled
+        if (critiqueModeEnabled && mode === 'decision') {
+          Logger.log(LOG_CONTEXT, 'Running critique on chunk...');
+          InclusiveDesignCritiqueService.analyzeAndCritique(cleanedChunk)
+            .catch(err => Logger.error(LOG_CONTEXT, 'Chunk critique error:', err));
         }
       } else {
-        Logger.warn(LOG_CONTEXT, `Failed to create text widget for chunk #${currentChunkNumber}`);
+        Logger.warn(LOG_CONTEXT, 'No points generated from transcription chunk');
       }
-      
-      // Run critique if enabled (on the raw chunk, not processed points)
-      if (critiqueModeEnabled && mode === 'decision') {
-        Logger.log(LOG_CONTEXT, 'Running critique on raw transcription chunk...');
-        InclusiveDesignCritiqueService.analyzeAndCritique(cleanedChunk)
-          .catch(err => Logger.error(LOG_CONTEXT, 'Chunk critique error:', err));
-      }
-      
     } catch (error) {
+      const message = error instanceof Error ? error.message : 'Error processing chunk';
       Logger.error(LOG_CONTEXT, 'Error processing transcription chunk:', error);
+      setCurrentStatus(prev => ({ ...prev, error: message }));
     }
   };
-
+  
   /**
-   * Handler for recording errors from the service.
+   * Error handling callback from the service.
    */
   const handleRecordingError = (error: string) => {
-    Logger.error(LOG_CONTEXT, `Recording error: ${error}`);
-    setRecordingError(error);
-    setIsRecording(false);
-    setIsProcessing(false);
+    Logger.error(LOG_CONTEXT, `Recording service error: ${error}`);
+    // Update status directly to show the error
+    setCurrentStatus(prev => ({ 
+        ...prev, 
+        isRecording: false, // Assume recording stopped on error
+        isProcessing: false,
+        error: error 
+    }));
   };
-
+  
   /**
    * Start recording using SimplifiedVoiceService.
    */
-  const startRecording = async () => {
-    try {
-      setRecordingError(null);
-      setIsRecording(true);
-      setIsProcessing(false);
-      setTranscriptionBuffer([]);
-      
-      // Reset chunk counter when starting new recording
-      setChunkCounter(0);
-
-      Logger.log(LOG_CONTEXT, 'Starting voice recording with 20-second chunks for text widgets...');
-
-      const started = await SimplifiedVoiceService.startRecording({
-        onTranscription: handleTranscriptionChunk,
-        onError: handleRecordingError,
-        chunkInterval: 20000 // Use 20-second chunks
-      });
-
-      if (!started) {
-        handleRecordingError('Failed to start recording service');
-      }
-    } catch (error) {
-      Logger.error(LOG_CONTEXT, 'Error starting recording:', error);
-      handleRecordingError(error instanceof Error ? error.message : 'Unknown error starting recording');
-    }
-  };
-
-  const handleStopRecording = async () => {
-    Logger.log(LOG_CONTEXT, 'Stop button clicked');
+  const handleStartRecording = async () => {
+    Logger.log(LOG_CONTEXT, 'Start button clicked');
+    // Reset status before starting
+    setCurrentStatus({ isRecording: false, isProcessing: true, progress: 0, error: undefined }); 
+    setRecordingDuration(0);
     
     try {
-      setIsProcessing(true);
-      Logger.log(LOG_CONTEXT, 'Stopping voice recording...');
+      const success = await SimplifiedVoiceService.startRecording({
+        onTranscription: handleTranscriptionChunk,
+        onError: handleRecordingError,
+        chunkInterval: 10000 // e.g., 10 second chunks
+      });
       
-      const finalResult = await SimplifiedVoiceService.stopRecording();
-      
-      if (finalResult.error) {
-        handleRecordingError(`Recording error: ${finalResult.error}`);
+      if (success) {
+        setCurrentStatus(prev => ({ ...prev, isRecording: true, isProcessing: false }));
+        Logger.log(LOG_CONTEXT, 'Recording started via service');
       } else {
-        Logger.log(LOG_CONTEXT, `Recording completed successfully. Total chunks processed: ${chunkCounter}`);
+        // Error should have been set by handleRecordingError callback
+        setCurrentStatus(prev => ({ ...prev, isRecording: false, isProcessing: false, error: prev.error || 'Failed to start' }));
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error starting recording';
+      handleRecordingError(message); // Use the error handler
+      Logger.error(LOG_CONTEXT, 'Catch block error starting recording:', error);
+    }
+  };
+  
+  /**
+   * Stop recording using SimplifiedVoiceService and process the final result.
+   */
+  const handleStopRecording = async () => {
+    Logger.log(LOG_CONTEXT, 'Stop button clicked');
+    setCurrentStatus(prev => ({ ...prev, isRecording: false, isProcessing: true })); // Show processing state
+    
+    try {
+      // Stop recording & get final transcription result (text or error)
+      const result = await SimplifiedVoiceService.stopRecording();
+      
+      if (result.error) {
+        handleRecordingError(result.error);
+        Logger.error(LOG_CONTEXT, `Error in final transcription from service: ${result.error}`);
+      } else if (!result.text || result.text.trim().length === 0) {
+        handleRecordingError('No speech detected in the final recording');
+        Logger.warn(LOG_CONTEXT, 'Empty final transcription received');
+      } else {
+        // 1. Process the FULL final transcription for onNewPoints (parent component might expect segments)
+        Logger.log(LOG_CONTEXT, `Processing final transcription for parent component (${result.text.length} chars)...`);
+        const processedPointsForParent = await TranscriptProcessingService.processTranscript(result.text);
         
-        // Optionally create a summary text widget with all transcriptions
-        if (transcriptionBuffer.length > 0) {
-          const fullTranscript = transcriptionBuffer.join('\n\n');
+        if (processedPointsForParent.length === 0 && result.text.length > 0) {
+           // If processing yields no points but there was text, use a single point with raw (but cleaned) text for parent
+           Logger.warn(LOG_CONTEXT, 'Final transcript processing yielded no points for parent, using cleaned full text as one point.');
+           const cleanedFullTextForParent = await TranscriptProcessingService.fixTyposAndPunctuationOnly(result.text);
+           onNewPoints([cleanedFullTextForParent]);
+        } else if (processedPointsForParent.length > 0) {
+          onNewPoints(processedPointsForParent.map(p => p.proposal));
+        }
+
+        // 2. Get a cleaned version of the full transcript for the Miro Text Widget
+        Logger.log(LOG_CONTEXT, `Cleaning final full transcript for Miro Text Widget...`);
+        const cleanedFinalTranscript = await TranscriptProcessingService.fixTyposAndPunctuationOnly(result.text);
+        
+        // Log the actual transcript text for verification
+        Logger.log(LOG_CONTEXT, `Cleaned transcript (${cleanedFinalTranscript.length} chars): "${cleanedFinalTranscript.substring(0, 100)}..."`);
+
+        if (cleanedFinalTranscript.trim().length === 0) {
+          handleRecordingError('No meaningful content detected in your speech after cleanup');
+          Logger.warn(LOG_CONTEXT, 'Final cleaned transcript is empty');
+        } else {
+          // 3. Send the cleaned, full transcript as a single text widget to Miro
+          const designDecisions = await InclusiveDesignCritiqueService.getDesignDecisions(); // May not be needed for text widget
           const frameName = StickyNoteService.getFrameNameForMode(mode);
           const miroFrame = await StickyNoteService.ensureFrameExists(frameName);
           
-          if (miroFrame) {
-            Logger.log(LOG_CONTEXT, 'Creating summary text widget with full transcript...');
-            
-            // Position summary at the bottom of all chunks
-            const summaryYOffset = (chunkCounter + 1) * 250;
-            
-            await StickyNoteService.createMiroTextWidget(
-              miroFrame,
-              `📝 RECORDING \n\n--- FULL TRANSCRIPT ---\n\n${fullTranscript}`,
-              {
-                x: miroFrame.x + 20,
-                y: miroFrame.y + 50 + summaryYOffset,
-                width: Math.min(miroFrame.width * 0.9, 800),
-                title: `Recording Summary - ${new Date().toLocaleTimeString()}`,
-                style: { 
-                  textAlign: 'left', 
-                  fontSize: 11, 
-                  backgroundColor: '#fff3cd', // Light yellow for summary
-                  borderColor: '#ffc107',
-                  borderWidth: 2,
-                  padding: 15
-                }
+          Logger.log(LOG_CONTEXT, `Creating Miro text widget with final transcript in frame: ${frameName}...`);
+          const textWidget = await StickyNoteService.createMiroTextWidget(
+            miroFrame, // Pass the frame object
+            cleanedFinalTranscript,
+            {
+              x: miroFrame.x, // Position within the frame
+              y: miroFrame.y - miroFrame.height / 3, // Position in the upper portion
+              width: Math.min(miroFrame.width * 0.9, 800), // 90% of frame width, max 800px
+              title: "Voice Recording Transcript",
+              style: { 
+                textAlign: 'left', 
+                fontSize: 14, 
+                backgroundColor: '#f8f9fa',
+                borderColor: '#dee2e6',
+                borderWidth: 1,
+                padding: 12
               }
-            );
+            }
+          );
+          
+          // Log success or failure of text widget creation
+          if (textWidget) {
+            Logger.log(LOG_CONTEXT, `Successfully created text widget with ID: ${textWidget.id}`);
+          } else {
+            Logger.warn(LOG_CONTEXT, 'Failed to create text widget, but continuing with critique');
           }
-        }
-        
-        // Run final critique if needed
-        if (critiqueModeEnabled && mode === 'decision' && transcriptionBuffer.length > 0) {
-          const fullTranscript = transcriptionBuffer.join(' ');
-          Logger.log(LOG_CONTEXT, 'Running final critique on complete transcript...');
-          InclusiveDesignCritiqueService.analyzeAndCritique(fullTranscript)
-            .catch(err => Logger.error(LOG_CONTEXT, 'Final critique error:', err));
+          
+          // Run final critique if needed (on the original non-split, non-processed text)
+          if (critiqueModeEnabled && mode === 'decision') {
+            Logger.log(LOG_CONTEXT, 'Running final critique on original full text...');
+            InclusiveDesignCritiqueService.analyzeAndCritique(result.text) // Critique the original for full context
+              .catch(err => Logger.error(LOG_CONTEXT, 'Final critique error:', err));
+          }
+          
+          // Clear error on final success
+          setCurrentStatus(prev => ({ ...prev, error: undefined, progress: 100 })); 
         }
       }
     } catch (error) {
-      Logger.error(LOG_CONTEXT, 'Error stopping recording:', error);
-      handleRecordingError(error instanceof Error ? error.message : 'Unknown error stopping recording');
+      const message = error instanceof Error ? error.message : 'Unknown error processing final recording';
+      handleRecordingError(message);
+      Logger.error(LOG_CONTEXT, 'Catch block error stopping/processing final recording:', error);
     } finally {
-      setIsRecording(false);
-      setIsProcessing(false);
+      // Ensure processing state is turned off
+      setCurrentStatus(prev => ({ ...prev, isProcessing: false, isRecording: false })); 
     }
   };
   
@@ -283,14 +296,16 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
   
-  // Use the state variables directly - no need to redeclare
-  const errorMessage = recordingError;
+  // Determine button states from service status
+  const isRecording = currentStatus.isRecording;
+  const isProcessing = currentStatus.isProcessing;
+  const errorMessage = currentStatus.error;
 
   return (
     <div className="voice-recorder" style={{ width: '100%' }}>
       {/* Main recording button */}
       <button
-        onClick={isRecording ? handleStopRecording : startRecording}
+        onClick={isRecording ? handleStopRecording : handleStartRecording}
         disabled={isProcessing} // Disable only when actively processing the final blob
         className={`button ${isRecording ? 'button-danger' : 'button-primary'}`}
         style={{

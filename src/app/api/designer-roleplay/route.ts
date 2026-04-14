@@ -10,11 +10,10 @@ const openai = new OpenAI({
 });
 
 // Initialize Azure OpenAI client if environment variables are available
-let azureOpenai: OpenAI | null = null;
 const hasAzureConfig = process.env.AZURE_OPENAI_API_KEY && process.env.AZURE_OPENAI_ENDPOINT;
 
 if (hasAzureConfig) {
-  azureOpenai = new OpenAI({
+  new OpenAI({
     apiKey: process.env.AZURE_OPENAI_API_KEY,
     baseURL: `${process.env.AZURE_OPENAI_ENDPOINT}/openai/deployments`,
     defaultQuery: { 'api-version': process.env.AZURE_OPENAI_API_VERSION || '2024-12-01-preview' },
@@ -37,8 +36,6 @@ const anthropic = new Anthropic({
 const genAI = new GoogleGenerativeAI(process.env.GOOGLE_GEMINI_API_KEY || '');
 
 const gptmodel = 'o4-mini'
-const azureO3Deployment = process.env.AZURE_OPENAI_O3_DEPLOYMENT || 'o4-mini';
-
 // System prompt for the first step (Thinking + Brainstorming)
 const STEP_1_SYSTEM_PROMPT = `You are a professional designer. You approach design challenges with a structured thinking process and creative brainstorming.
 
@@ -237,9 +234,9 @@ Please first show your thinking process, then generate brainstorming proposals b
           const prompt = `${GEMINI_STEP_1_SYSTEM_PROMPT}\n\n${step1UserPrompt}`;
           const result = await model.generateContent(prompt);
           step1ResponseText = (await result.response).text();
-        } else { // Default to GPT-4
+        } else { // Default to GPT-4.1 Mini
           const completion = await openai.chat.completions.create({
-            model: 'gpt-4',
+            model: 'gpt-4.1-mini',
             messages: [
               { role: 'system', content: GENERAL_SYSTEM_PROMPT },
               { role: 'user', content: step1UserPrompt }
@@ -313,9 +310,9 @@ Please evaluate these proposals and synthesize them into a single, concrete desi
             const prompt = `${GEMINI_STEP_2_FINAL_DECISION_SYSTEM_PROMPT}\n\n${step2UserPrompt}`;
             const result = await model.generateContent(prompt);
             step2ResponseText = (await result.response).text();
-          } else { // Default to GPT-4
+          } else { // Default to GPT-4.1 Mini
             const completion = await openai.chat.completions.create({
-              model: 'gpt-4',
+              model: 'gpt-4.1-mini',
               messages: [
                 { role: 'system', content: STEP_2_FINAL_DECISION_SYSTEM_PROMPT },
                 { role: 'user', content: step2UserPrompt }

@@ -243,10 +243,6 @@ export function MainBoard({
   const [dialogueText, setDialogueText] = useState<string>('');
   const [isCreatingDialogueStickies, setIsCreatingDialogueStickies] = useState<boolean>(false);
   const [antagonisticResponses, setAntagonisticResponses] = useState<string[]>([]);
-  
-  // New state variables for manual unpack feature
-  const [unpackText, setUnpackText] = useState<string>('');
-  const [isManualUnpacking, setIsManualUnpacking] = useState<boolean>(false);
 
   // Memoize the decision tree to avoid unnecessary recalculations
   const decisionTree = useMemo(() => {
@@ -990,102 +986,6 @@ export function MainBoard({
     }
   };
 
-  // Handler for manual unpacking of points when automatic matching fails
-  const handleManualUnpackPoints = async () => {
-    if (!unpackText.trim()) {
-      miro.board.notifications.showError('Please enter some text to unpack.');
-      return;
-    }
-    if (isManualUnpacking) return;
-
-    Logger.log(LOG_CONTEXT, '[MANUAL UNPACK] Manual unpack button clicked');
-    setIsManualUnpacking(true);
-
-    try {
-      const textLines = unpackText.trim().split('\n').filter(line => line.trim() !== '');
-      if (textLines.length === 0) {
-        miro.board.notifications.showInfo('No text lines found to unpack.');
-        setIsManualUnpacking(false);
-        return;
-      }
-
-      Logger.log(LOG_CONTEXT, `[MANUAL UNPACK] Processing ${textLines.length} lines for unpacking`);
-
-      // For each line, treat it as a point to unpack and generate detailed explanations
-      const allUnpackedPoints: string[] = [];
-      
-      for (const pointToUnpack of textLines) {
-        try {
-          // Generate detailed explanations using OpenAI service
-          const explanationPoints = await OpenAIService.unpackPointDetailAsPoints(
-            pointToUnpack,
-            designDecisions.join('\n\n'), // Current design decisions as context
-            designChallenge, // Current design challenge
-            currentResponses // Current antagonistic responses for context
-          );
-          
-          // Add all explanation points to our collection
-          allUnpackedPoints.push(...explanationPoints);
-          
-          Logger.log(LOG_CONTEXT, `[MANUAL UNPACK] Generated ${explanationPoints.length} explanations for: "${pointToUnpack.substring(0, 50)}..."`);
-          
-          // Small delay between API calls to avoid rate limiting
-          await new Promise(resolve => setTimeout(resolve, 500));
-          
-        } catch (error) {
-          Logger.error(LOG_CONTEXT, `[MANUAL UNPACK] Error unpacking point "${pointToUnpack}":`, error);
-          miro.board.notifications.showError(`Failed to unpack point: "${pointToUnpack.substring(0, 30)}..."`);
-          continue; // Continue with next point even if one fails
-        }
-      }
-
-      if (allUnpackedPoints.length === 0) {
-        miro.board.notifications.showError('Failed to generate any unpacked points.');
-        setIsManualUnpacking(false);
-        return;
-      }
-
-      // Find a good position to place the unpacked stickies
-      // We'll place them in a default location on the board
-      const baseX = 2000; // Position to the right of typical board content
-      const baseY = 0;    // Center vertically
-      const maxWidth = 2200; // Allow for multiple rows if needed
-
-      // Create horizontal sticky notes for all unpacked points
-      const unpackedStickies = await StickyNoteService.createHorizontalStickyNotes(
-        allUnpackedPoints,
-        baseX,
-        baseY,
-        maxWidth,
-        'light_pink' // Pink color to indicate these are unpacked points
-      );
-
-      Logger.log(LOG_CONTEXT, `[MANUAL UNPACK] Successfully created ${unpackedStickies.length} unpacked sticky notes`);
-      miro.board.notifications.showInfo(`Successfully created ${unpackedStickies.length} unpacked points from ${textLines.length} original points!`);
-      
-      // Clear the textarea after successful unpacking
-      setUnpackText('');
-
-      // Log user activity
-      if (currentSessionId) {
-        logUserActivity({
-          action: 'manual_unpack_points_completed',
-          additionalData: {
-            originalPointsCount: textLines.length,
-            unpackedPointsCount: allUnpackedPoints.length,
-            stickyNotesCreated: unpackedStickies.length
-          }
-        }, currentSessionId);
-      }
-
-    } catch (error) {
-      Logger.error(LOG_CONTEXT, '[MANUAL UNPACK] Error in manual unpack process:', error);
-      miro.board.notifications.showError('Failed to unpack points. Please try again.');
-    } finally {
-      setIsManualUnpacking(false);
-    }
-  };
-
   // Keep this useEffect for sticky char limit initialization
   useEffect(() => {
     // Set the initial sticky character limit from the service
@@ -1784,69 +1684,6 @@ export function MainBoard({
                   >
                     <span style={{ fontSize: '15px', minWidth: '16px', textAlign: 'center' }}>➕</span>
                     {isCreatingDialogueStickies ? 'Creating...' : "Add to Thinking-Dialogue"}
-                  </button>
-                </div>
-
-                {/* New Tool: Manual Unpack Points */}
-                <div style={{ marginBottom: '8px' }}>
-                  <h3 style={{
-                    margin: '0 0 6px 0',
-                    fontSize: '14px',
-                    color: '#555',
-                    fontWeight: 500,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px'
-                  }}>
-                    <span style={{ fontSize: '15px', minWidth: '16px', textAlign: 'center' }}>🔍</span>
-                    Manual Unpack Points
-                  </h3>
-                  <p style={{
-                    margin: '0 0 8px 0',
-                    fontSize: '12px',
-                    color: '#777',
-                    lineHeight: '1.4'
-                  }}>
-                    When automatic unpack fails to find matching stickies, copy the points here and manually trigger the unpack process.
-                  </p>
-                  <textarea
-                    value={unpackText}
-                    onChange={(e) => setUnpackText(e.target.value)}
-                    placeholder="Paste the antagonistic points to unpack here. Each new line will be treated as a separate point to unpack into detailed explanations."
-                    rows={4}
-                    disabled={isManualUnpacking}
-                    style={{
-                      width: '100%',
-                      padding: '8px',
-                      borderRadius: '4px',
-                      border: '1px solid #e0e0e0',
-                      fontSize: '13px',
-                      marginBottom: '8px',
-                      boxSizing: 'border-box'
-                    }}
-                  />
-                  <button
-                    onClick={handleManualUnpackPoints}
-                    className="button button-secondary"
-                    disabled={isManualUnpacking || !unpackText.trim()}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: '6px',
-                      border: '1px solid #e0e0e0',
-                      backgroundColor: isManualUnpacking || !unpackText.trim() ? '#f5f5f5' : '#ffffff',
-                      color: isManualUnpacking || !unpackText.trim() ? '#999' : '#555',
-                      fontWeight: 500,
-                      fontSize: '14px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      cursor: isManualUnpacking || !unpackText.trim() ? 'not-allowed' : 'pointer',
-                      width: '100%',
-                      justifyContent: 'flex-start'
-                    }}
-                  >
-                    <span style={{ fontSize: '15px', minWidth: '16px', textAlign: 'center' }}>🚀</span>
-                    {isManualUnpacking ? 'Unpacking...' : "Unpack Points Manually"}
                   </button>
                 </div>
 

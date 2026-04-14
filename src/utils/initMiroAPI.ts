@@ -3,8 +3,8 @@ import {cookies} from 'next/headers';
 
 const tokensCookie = 'miro_tokens';
 
-export default function initMiroAPI(customToken?: string) {
-  const cookieStore = cookies();
+export default async function initMiroAPI(customToken?: string) {
+  const cookieStore = await cookies();
   const tokens = cookieStore.get(tokensCookie)?.value;
   const state = tokens ? JSON.parse(tokens) : {};
 
