@@ -134,7 +134,6 @@ export default function Page() {
 
   // Check if any board needs authorization
   const unauthorizedBoards = boardAuths.filter(auth => !auth.isAuthorized);
-  const needsAuth = unauthorizedBoards.length > 0;
 
   // If we have authorized boards, only show BoardDisplay
   if (serializedBoards.length > 0) {
