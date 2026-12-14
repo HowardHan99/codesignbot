@@ -4,5 +4,9 @@
   "private": true,
   "dependencies": {
     "firebase": "^11.10.0"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "1.14.7",
+    "websocket-driver": "0.8.3"
   }
 }
